@@ -34,16 +34,29 @@ FIREBASE_CREDENTIALS_PATH = os.getenv(
     "FIREBASE_CREDENTIALS_PATH", "firebase-credentials.json"
 )
 
-# Lista de orígenes permitidos para CORS, separados por coma.
-# En local: http://localhost:5500,http://127.0.0.1:5500
+# Lista explícita de orígenes permitidos por CORS (separados por coma).
 ALLOWED_ORIGINS = [
     o.strip() for o in os.getenv(
         "ALLOWED_ORIGINS",
-        "http://localhost:5500,http://127.0.0.1:5500,http://localhost:8000"
+        "http://localhost:5500,http://127.0.0.1:5500,http://localhost,http://127.0.0.1"
     ).split(",") if o.strip()
 ]
 
+# Regex que ADEMÁS acepta orígenes en redes privadas (RFC 1918).
+# Esto cubre 192.168.x.x, 10.x.x.x y 172.16-31.x.x con cualquier puerto.
+# Útil en desarrollo cuando otra máquina de la red local accede al backend.
+ALLOWED_ORIGIN_REGEX = os.getenv(
+    "ALLOWED_ORIGIN_REGEX",
+    r"^http://(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$"
+)
+
 MAX_PDF_SIZE_MB = int(os.getenv("MAX_PDF_SIZE_MB", "20"))
+
+# Host y puerto donde escucha uvicorn cuando se ejecuta este archivo directamente.
+# 0.0.0.0 = todas las interfaces (incluida la red local). Cambiar a 127.0.0.1
+# si querés que solo sea accesible desde la propia máquina.
+LISTEN_HOST = os.getenv("LISTEN_HOST", "0.0.0.0")
+LISTEN_PORT = int(os.getenv("LISTEN_PORT", "8000"))
 
 
 # ============================================================
@@ -72,6 +85,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=ALLOWED_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
@@ -93,7 +107,6 @@ async def verificar_token(authorization: Optional[str] = Header(None)) -> dict:
         )
     id_token = authorization.split(" ", 1)[1].strip()
     try:
-        # check_revoked=True invalida tokens si revocás la sesión desde Firebase
         decoded = fb_auth.verify_id_token(id_token, check_revoked=False)
         return decoded
     except fb_auth.ExpiredIdTokenError:
@@ -126,12 +139,10 @@ async def extract(
     Recibe un PDF, devuelve un .xlsx con los productos extraídos.
     Requiere Authorization: Bearer <Firebase ID Token>.
     """
-    # Validación de extensión / content-type
     filename = (file.filename or "").lower()
     if not filename.endswith(".pdf"):
         raise HTTPException(status_code=400, detail="El archivo debe ser un PDF.")
 
-    # Leer bytes con tope de tamaño
     pdf_bytes = await file.read()
     size_mb = len(pdf_bytes) / (1024 * 1024)
     if size_mb > MAX_PDF_SIZE_MB:
@@ -142,11 +153,9 @@ async def extract(
     if not pdf_bytes:
         raise HTTPException(status_code=400, detail="El archivo está vacío.")
 
-    # Procesar
     try:
         xlsx_bytes = powe_core.procesar_pdf_a_xlsx(pdf_bytes)
     except Exception as e:
-        # Cualquier error de parseo termina como 422 con mensaje legible
         raise HTTPException(status_code=422, detail=f"No se pudo procesar el PDF: {e}")
 
     if xlsx_bytes is None:
@@ -155,12 +164,10 @@ async def extract(
             detail="El PDF no contiene datos extraíbles (¿formato distinto?)."
         )
 
-    # Nombre de salida sugerido
     base = filename.rsplit(".", 1)[0]
     safe_base = "".join(c for c in base if c.isalnum() or c in ("-", "_")) or "POWE_export"
     out_name = f"{safe_base}.xlsx"
 
-    # Audit log mínimo (sirve para los 3-15 usuarios sin necesitar BD)
     print(f"[POWE] {datetime.utcnow().isoformat()}Z user={user.get('email')} "
           f"file={filename} size_mb={size_mb:.2f} -> {out_name}")
 
@@ -172,7 +179,6 @@ async def extract(
     )
 
 
-# Handler genérico para que los errores también respeten CORS
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request, exc: HTTPException):
     return JSONResponse(
@@ -183,4 +189,6 @@ async def http_exception_handler(request, exc: HTTPException):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)
+    print(f"[POWE] Backend escuchando en http://{LISTEN_HOST}:{LISTEN_PORT}")
+    print(f"[POWE] Si {LISTEN_HOST} = 0.0.0.0, también acepta conexiones desde la red local.")
+    uvicorn.run("main:app", host=LISTEN_HOST, port=LISTEN_PORT, reload=True)
