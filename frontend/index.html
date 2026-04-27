@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>POWE — Iniciar sesión</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="container">
+  <div class="card">
+    <div class="logo">P</div>
+    <h1>POWE — Iniciar sesión</h1>
+    <p class="subtitle">Purchase Order Whole Foods Extractor</p>
+
+    <form id="loginForm">
+      <label for="email">Correo electrónico</label>
+      <input type="email" id="email" autocomplete="email" required>
+
+      <label for="password">Contraseña</label>
+      <input type="password" id="password" autocomplete="current-password" required>
+
+      <button type="submit" id="loginBtn">Ingresar</button>
+    </form>
+
+    <div id="alert" class="alert" style="display:none"></div>
+  </div>
+  <p class="footer">v11.0 · acceso restringido</p>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js";
+import {
+  getAuth,
+  signInWithEmailAndPassword,
+  onAuthStateChanged,
+  setPersistence,
+  browserLocalPersistence,
+} from "https://www.gstatic.com/firebasejs/10.13.2/firebase-auth.js";
+import { firebaseConfig } from "./firebase-config.js";
+
+const app  = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+
+// Sesión persistente entre recargas
+await setPersistence(auth, browserLocalPersistence);
+
+// Si ya hay sesión activa, saltar directo a la app
+onAuthStateChanged(auth, (user) => {
+  if (user) window.location.href = "app.html";
+});
+
+const form    = document.getElementById("loginForm");
+const btn     = document.getElementById("loginBtn");
+const alertEl = document.getElementById("alert");
+
+function showAlert(msg, type = "error") {
+  alertEl.textContent = msg;
+  alertEl.className = "alert " + type;
+  alertEl.style.display = "block";
+}
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const email    = document.getElementById("email").value.trim();
+  const password = document.getElementById("password").value;
+  if (!email || !password) return;
+
+  btn.disabled = true;
+  btn.textContent = "Ingresando...";
+  alertEl.style.display = "none";
+
+  try {
+    await signInWithEmailAndPassword(auth, email, password);
+    window.location.href = "app.html";
+  } catch (err) {
+    let msg = "No se pudo iniciar sesión.";
+    switch (err.code) {
+      case "auth/invalid-email":     msg = "Correo electrónico inválido."; break;
+      case "auth/user-disabled":     msg = "Esta cuenta está deshabilitada."; break;
+      case "auth/user-not-found":
+      case "auth/wrong-password":
+      case "auth/invalid-credential":
+        msg = "Correo o contraseña incorrectos."; break;
+      case "auth/too-many-requests":
+        msg = "Demasiados intentos. Esperá unos minutos."; break;
+      case "auth/network-request-failed":
+        msg = "Sin conexión a internet."; break;
+    }
+    showAlert(msg, "error");
+    btn.disabled = false;
+    btn.textContent = "Ingresar";
+  }
+});
+</script>
+</body>
+</html>

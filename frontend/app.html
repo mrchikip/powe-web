@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>POWE — Extractor</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="container">
+  <div class="card">
+    <div class="topbar">
+      <div class="who">
+        Sesión: <strong id="whoEmail">…</strong>
+      </div>
+      <button id="logoutBtn">Cerrar sesión</button>
+    </div>
+
+    <div class="logo">P</div>
+    <h1>POWE — Extractor de Purchase Orders</h1>
+    <p class="subtitle">Seleccioná un PDF de Whole Foods y descargá el Excel con ConectDate, Location y KometCust.</p>
+
+    <label for="fileInput" class="dropzone" id="dropzone">
+      <strong>Hacé clic</strong> o arrastrá un PDF aquí
+      <p>solo archivos .pdf, hasta 20 MB</p>
+      <input type="file" id="fileInput" accept="application/pdf,.pdf">
+    </label>
+
+    <div id="fileInfo" class="file-info" style="display:none"></div>
+
+    <button id="extractBtn" disabled>Extraer y descargar Excel</button>
+
+    <div id="status" class="status">Listo.</div>
+    <div id="alert" class="alert" style="display:none"></div>
+  </div>
+  <p class="footer">POWE v11.0 · web</p>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-app.js";
+import {
+  getAuth,
+  onAuthStateChanged,
+  signOut,
+} from "https://www.gstatic.com/firebasejs/10.13.2/firebase-auth.js";
+import { firebaseConfig, API_BASE_URL } from "./firebase-config.js";
+
+const app  = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+
+// ------- Guardia de auth -------
+let currentUser = null;
+onAuthStateChanged(auth, (user) => {
+  if (!user) {
+    window.location.href = "index.html";
+    return;
+  }
+  currentUser = user;
+  document.getElementById("whoEmail").textContent = user.email || "(sin email)";
+});
+
+document.getElementById("logoutBtn").addEventListener("click", async () => {
+  await signOut(auth);
+  window.location.href = "index.html";
+});
+
+// ------- UI: archivo -------
+const fileInput  = document.getElementById("fileInput");
+const dropzone   = document.getElementById("dropzone");
+const fileInfo   = document.getElementById("fileInfo");
+const extractBtn = document.getElementById("extractBtn");
+const statusEl   = document.getElementById("status");
+const alertEl    = document.getElementById("alert");
+
+let selectedFile = null;
+
+function showAlert(msg, type = "error") {
+  alertEl.textContent = msg;
+  alertEl.className = "alert " + type;
+  alertEl.style.display = "block";
+}
+function hideAlert() { alertEl.style.display = "none"; }
+function setStatus(html) { statusEl.innerHTML = html; }
+
+function setFile(file) {
+  hideAlert();
+  if (!file) {
+    selectedFile = null;
+    fileInfo.style.display = "none";
+    extractBtn.disabled = true;
+    return;
+  }
+  if (!file.name.toLowerCase().endsWith(".pdf")) {
+    showAlert("El archivo debe ser un PDF.", "error");
+    return;
+  }
+  if (file.size > 20 * 1024 * 1024) {
+    showAlert("El PDF supera los 20 MB.", "error");
+    return;
+  }
+  selectedFile = file;
+  const sizeKB = (file.size / 1024).toFixed(1);
+  fileInfo.innerHTML = `<strong>${file.name}</strong> · ${sizeKB} KB`;
+  fileInfo.style.display = "block";
+  extractBtn.disabled = false;
+}
+
+fileInput.addEventListener("change", (e) => setFile(e.target.files[0] || null));
+
+["dragenter", "dragover"].forEach(ev => {
+  dropzone.addEventListener(ev, (e) => {
+    e.preventDefault(); e.stopPropagation();
+    dropzone.classList.add("dragover");
+  });
+});
+["dragleave", "drop"].forEach(ev => {
+  dropzone.addEventListener(ev, (e) => {
+    e.preventDefault(); e.stopPropagation();
+    dropzone.classList.remove("dragover");
+  });
+});
+dropzone.addEventListener("drop", (e) => {
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) setFile(f);
+});
+
+// ------- Extracción -------
+extractBtn.addEventListener("click", async () => {
+  if (!selectedFile || !currentUser) return;
+
+  hideAlert();
+  extractBtn.disabled = true;
+  setStatus(`<span class="spinner"></span>Extrayendo...`);
+
+  try {
+    // ID Token fresco para esta request
+    const idToken = await currentUser.getIdToken(/* forceRefresh */ false);
+
+    const formData = new FormData();
+    formData.append("file", selectedFile, selectedFile.name);
+
+    const resp = await fetch(`${API_BASE_URL}/api/extract`, {
+      method: "POST",
+      headers: { "Authorization": "Bearer " + idToken },
+      body: formData,
+    });
+
+    if (!resp.ok) {
+      let detail = `Error ${resp.status}`;
+      try {
+        const j = await resp.json();
+        if (j.detail) detail = j.detail;
+      } catch (_) {}
+      throw new Error(detail);
+    }
+
+    // Descargar el .xlsx que devuelve el backend
+    const blob = await resp.blob();
+    const cd = resp.headers.get("Content-Disposition") || "";
+    const m = /filename="?([^"]+)"?/.exec(cd);
+    const outName = m ? m[1] : selectedFile.name.replace(/\.pdf$/i, ".xlsx");
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = outName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+
+    setStatus(`Listo. Archivo descargado: <strong>${outName}</strong>`);
+    showAlert(`Extracción completada correctamente.`, "success");
+  } catch (err) {
+    setStatus("Listo.");
+    showAlert(`No se pudo extraer: ${err.message}`, "error");
+  } finally {
+    extractBtn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

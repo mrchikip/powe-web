@@ -1,0 +1,27 @@
+# --- Secretos: NUNCA commitear ---
+backend/firebase-credentials.json
+backend/.env
+frontend/firebase-config.local.js
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build
+dist/
+build/
+*.egg-info/
